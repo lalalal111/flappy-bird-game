@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>小鸟过管道 - 手机版</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            font-family: 'Arial', sans-serif;
+            touch-action: manipulation; /* 解决移动端点击延迟 */
+        }
+        
+        body {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            background-color: #f0f8ff;
+            padding: 10px;
+            margin: 0;
+            overflow: hidden; /* 禁止页面滚动 */
+        }
+        
+        h1 {
+            color: #2c3e50;
+            margin-bottom: 10px;
+            font-size: 2rem;
+            text-align: center;
+            line-height: 1.2;
+        }
+        
+        .game-container {
+            position: relative;
+            border: 4px solid #2c3e50;
+            border-radius: 8px;
+            overflow: hidden;
+            box-shadow: 0 0 15px rgba(0,0,0,0.2);
+            max-width: 100%;
+            max-height: 80vh; /* 适配手机屏幕高度 */
+        }
+        
+        canvas {
+            background-color: #7ec0ee;
+            display: block;
+            width: 100%;
+            height: auto; /* 自适应宽度，保持比例 */
+        }
+        
+        .game-overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            background-color: rgba(0,0,0,0.6);
+            color: white;
+            z-index: 10;
+            padding: 20px;
+        }
+        
+        .game-overlay h2 {
+            font-size: 1.8rem;
+            margin-bottom: 15px;
+            text-shadow: 2px 2px 4px rgba(0,0,0,0.8);
+            text-align: center;
+        }
+        
+        .score-display {
+            font-size: 1.4rem;
+            margin: 8px 0;
+            text-align: center;
+        }
+        
+        .start-btn {
+            padding: 15px 40px;
+            font-size: 1.3rem;
+            background-color: #e74c3c;
+            color: white;
+            border: none;
+            border-radius: 30px;
+            cursor: pointer;
+            margin-top: 20px;
+            transition: all 0.3s ease;
+            box-shadow: 0 4px 8px rgba(0,0,0,0.3);
+            width: 80%;
+            max-width: 300px;
+        }
+        
+        .start-btn:active {
+            transform: translateY(2px); /* 移动端点击反馈 */
+            box-shadow: 0 2px 4px rgba(0,0,0,0.3);
+        }
+        
+        .controls {
+            margin-top: 15px;
+            color: #34495e;
+            text-align: center;
+            font-size: 0.9rem;
+            max-width: 350px;
+        }
+        
+        .controls p {
+            margin: 4px 0;
+        }
+        
+        /* 移动端优化：增大点击区域 */
+        .touch-area {
+            position: fixed;
+            bottom: 20px;
+            width: 100%;
+            height: 100px;
+            z-index: 5;
+            opacity: 0; /* 透明点击区，不影响视觉 */
+        }
+        
+        @media (max-width: 480px) {
+            h1 {
+                font-size: 1.6rem;
+            }
+            
+            .game-overlay h2 {
+                font-size: 1.5rem;
+            }
+            
+            .score-display {
+                font-size: 1.2rem;
+            }
+            
+            .start-btn {
+                padding: 12px 30px;
+                font-size: 1.1rem;
+            }
+        }
+    </style>
+</head>
+<body>
+    <h1>小鸟过管道</h1>
+    <div class="game-container">
+        <canvas id="gameCanvas"></canvas>
+        <div id="startOverlay" class="game-overlay">
+            <h2>准备开始!</h2>
+            <p class="score-display">点击屏幕或按空格控制小鸟</p>
+            <button class="start-btn" onclick="startGame()">开始游戏</button>
+        </div>
+        <div id="gameOverOverlay" class="game-overlay" style="display: none;">
+            <h2>游戏结束!</h2>
+            <p class="score-display">得分: <span id="finalScore">0</span></p>
+            <button class="start-btn" onclick="restartGame()">再来一次</button>
+        </div>
+    </div>
+    <div class="controls">
+        <p>🎮 控制：点击屏幕 / 按空格 / 触摸</p>
+        <p>🐦 持续下落，点击跳跃</p>
+        <p>🚀 躲避管道，得分越高越好</p>
+    </div>
+    <!-- 移动端底部大点击区 -->
+    <div class="touch-area" onclick="jump()"></div>
+
+    <script>
+        // 游戏配置（适配移动端）
+        const config = {
+            width: 360, // 缩小画布宽度，适配手机
+            height: 640,
+            gravity: 0.45, // 减小重力，移动端操作更友好
+            jumpForce: -9, // 减小跳跃力度，更易控制
+            pipeSpeed: 2.5, // 降低管道速度，移动端反应时间更长
+            pipeGap: 160, // 增大管道间隙，降低难度
+            pipeSpawnRate: 1600, // 延长管道生成间隔
+            birdWidth: 32,
+            birdHeight: 22
+        };
+
+        // 游戏状态
+        let gameState = {
+            isPlaying: false,
+            score: 0,
+            lastPipeTime: 0,
+            bird: {
+                x: 40,
+                y: config.height / 2,
+                velocity: 0
+            },
+            pipes: [],
+            requestId: null
+        };
+
+        // DOM元素
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const startOverlay = document.getElementById('startOverlay');
+        const gameOverOverlay = document.getElementById('gameOverOverlay');
+        const finalScoreElement = document.getElementById('finalScore');
+
+        // 设置画布尺寸
+        canvas.width = config.width;
+        canvas.height = config.height;
+
+        // 颜色定义
+        const colors = {
+            bird: '#f1c40f',
+            birdWing: '#e67e22',
+            pipe: '#27ae60',
+            pipeBorder: '#219954',
+            ground: '#f39c12',
+            sky: '#7ec0ee',
+            score: '#ffffff'
+        };
+
+        // 初始化游戏
+        function initGame() {
+            gameState = {
+                isPlaying: false,
+                score: 0,
+                lastPipeTime: 0,
+                bird: {
+                    x: 40,
+                    y: config.height / 2,
+                    velocity: 0
+                },
+                pipes: [],
+                requestId: null
+            };
+            startOverlay.style.display = 'flex';
+            gameOverOverlay.style.display = 'none';
+        }
+
+        // 开始游戏
+        function startGame() {
+            startOverlay.style.display = 'none';
+            gameState.isPlaying = true;
+            gameLoop();
+        }
+
+        // 重新开始
+        function restartGame() {
+            cancelAnimationFrame(gameState.requestId);
+            initGame();
+        }
+
+        // 小鸟跳跃（优化移动端触摸响应）
+        function jump() {
+            if (gameState.isPlaying) {
+                gameState.bird.velocity = config.jumpForce;
+            }
+        }
+
+        // 生成管道
+        function spawnPipe(timestamp) {
+            if (timestamp - gameState.lastPipeTime > config.pipeSpawnRate) {
+                const pipeHeight = Math.random() * (config.height - 220) + 70;
+                const topPipe = { x: config.width, y: 0, width: 55, height: pipeHeight, passed: false };
+                const bottomPipe = { x: config.width, y: pipeHeight + config.pipeGap, width: 55, height: config.height - (pipeHeight + config.pipeGap) };
+                gameState.pipes.push(topPipe, bottomPipe);
+                gameState.lastPipeTime = timestamp;
+            }
+        }
+
+        // 更新游戏状态
+        function update(timestamp) {
+            if (!gameState.isPlaying) return;
+            spawnPipe(timestamp);
+            
+            // 小鸟物理效果
+            gameState.bird.velocity += config.gravity;
+            gameState.bird.y += gameState.bird.velocity;
+            
+            // 管道移动
+            gameState.pipes.forEach(pipe => pipe.x -= config.pipeSpeed);
+            gameState.pipes = gameState.pipes.filter(pipe => pipe.x + pipe.width > 0);
+            
+            // 计分
+            gameState.pipes.forEach(pipe => {
+                if (!pipe.passed && pipe.x + pipe.width < gameState.bird.x) {
+                    gameState.score++;
+                    pipe.passed = true;
+                }
+            });
+            
+            // 碰撞检测
+            if (checkCollisions()) gameOver();
+        }
+
+        // 碰撞检测
+        function checkCollisions() {
+            const bird = gameState.bird;
+            // 上下边界
+            if (bird.y < 0 || bird.y + config.birdHeight > config.height) return true;
+            // 管道碰撞
+            for (const pipe of gameState.pipes) {
+                if (
+                    bird.x < pipe.x + pipe.width &&
+                    bird.x + config.birdWidth > pipe.x &&
+                    bird.y < pipe.y + pipe.height &&
+                    bird.y + config.birdHeight > pipe.y
+                ) return true;
+            }
+            return false;
+        }
+
+        // 游戏结束
+        function gameOver() {
+            gameState.isPlaying = false;
+            finalScoreElement.textContent = gameState.score;
+            gameOverOverlay.style.display = 'flex';
+            cancelAnimationFrame(gameState.requestId);
+        }
+
+        // 绘制元素
+        function render() {
+            // 清空画布
+            ctx.fillStyle = colors.sky;
+            ctx.fillRect(0, 0, config.width, config.height);
+            
+            // 地面
+            ctx.fillStyle = colors.ground;
+            ctx.fillRect(0, config.height - 18, config.width, 18);
+            
+            // 小鸟（优化移动端视觉）
+            drawBird();
+            
+            // 管道
+            drawPipes();
+            
+            // 得分
+            drawScore();
+        }
+
+        // 绘制小鸟
+        function drawBird() {
+            const bird = gameState.bird;
+            // 身体
+            ctx.fillStyle = colors.bird;
+            ctx.beginPath();
+            ctx.ellipse(bird.x + config.birdWidth/2, bird.y + config.birdHeight/2, 
+                        config.birdWidth/2, config.birdHeight/2, 0, 0, Math.PI * 2);
+            ctx.fill();
+            // 翅膀（增大尺寸，移动端更清晰）
+            ctx.fillStyle = colors.birdWing;
+            ctx.beginPath();
+            const wingAngle = Math.sin(Date.now() / 80) * 0.4;
+            ctx.ellipse(
+                bird.x + config.birdWidth/2 - 4, 
+                bird.y + config.birdHeight/2, 
+                18, 10, wingAngle, 0, Math.PI * 2
+            );
+            ctx.fill();
+            // 眼睛
+            ctx.fillStyle = '#000';
+            ctx.beginPath();
+            ctx.arc(bird.x + config.birdWidth - 8, bird.y + 7, 4, 0, Math.PI * 2);
+            ctx.fill();
+        }
+
+        // 绘制管道
+        function drawPipes() {
+            gameState.pipes.forEach(pipe => {
+                ctx.fillStyle = colors.pipe;
+                ctx.fillRect(pipe.x, pipe.y, pipe.width, pipe.height);
+                ctx.strokeStyle = colors.pipeBorder;
+                ctx.lineWidth = 3;
+                ctx.strokeRect(pipe.x, pipe.y, pipe.width, pipe.height);
+                // 管道装饰
+                ctx.fillStyle = colors.pipeBorder;
+                ctx.fillRect(pipe.x - 4, pipe.y - (pipe.y === 0 ? 0 : 8), pipe.width + 8, 8);
+            });
+        }
+
+        // 绘制得分（增大字体，移动端更易看）
+        function drawScore() {
+            ctx.fillStyle = colors.score;
+            ctx.font = 'bold 45px Arial';
+            ctx.textAlign = 'center';
+            ctx.shadowColor = 'rgba(0,0,0,0.6)';
+            ctx.shadowBlur = 6;
+            ctx.fillText(gameState.score, config.width / 2, 60);
+            ctx.shadowBlur = 0;
+        }
+
+        // 游戏主循环
+        function gameLoop(timestamp = 0) {
+            update(timestamp);
+            render();
+            if (gameState.isPlaying) gameState.requestId = requestAnimationFrame(gameLoop);
+        }
+
+        // 事件监听（优化移动端）
+        document.addEventListener('click', jump);
+        document.addEventListener('keydown', (e) => {
+            if (e.code === 'Space') e.preventDefault();
+            jump();
+        });
+        document.addEventListener('touchstart', (e) => {
+            e.preventDefault();
+            jump();
+        });
+
+        // 初始化
+        window.onload = initGame;
+    </script>
+</body>
+</html>
